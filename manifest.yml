@@ -1,0 +1,150 @@
+modules:
+  rovo:agent:
+    - key: freshpage-agent
+      name: FreshPage
+      description: Finds stale Confluence pages, checks if they are still true, and
+        assigns fixes.
+      prompt: resource:agent-prompt;agent-prompt.md
+      conversationStarters:
+        - Which pages in this space are stale?
+        - Is this page still accurate?
+        - Audit the Support space for outdated pages
+        - Who should update this page?
+      actions:
+        - list-stale-pages
+        - check-page-freshness
+        - get-page-context
+        - find-page-owner
+        - create-freshness-task
+  rovo:mcp:
+    - key: freshpage-mcp
+      name: FreshPage MCP
+      tools:
+        - list-stale-pages
+        - check-page-freshness
+        - get-page-context
+        - find-page-owner
+        - create-freshness-task
+  action:
+    - key: list-stale-pages
+      name: List stale pages
+      function: resolver
+      actionVerb: GET
+      description: >
+        Lists Confluence pages in a space that have not been modified since a
+        cutoff date, ranked by freshness score (most stale first).
+      inputs:
+        spaceKey:
+          title: Space key
+          type: string
+          required: true
+          description: "The Confluence space key to audit, e.g. SUPPORT"
+        olderThanDays:
+          title: Older than (days)
+          type: number
+          required: false
+          description: "Only include pages not modified in this many days (default 180)"
+        limit:
+          title: Max results
+          type: number
+          required: false
+          description: "Maximum pages to return (default 25, max 50)"
+    - key: check-page-freshness
+      name: Check page freshness
+      function: resolver
+      actionVerb: GET
+      description: >
+        Checks whether a single Confluence page is still fresh, using its
+        last-modified date, version count and recent comments. Returns a verdict
+        (fresh, review, stale) with evidence.
+      inputs:
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: "The Confluence page ID (numeric) to check"
+    - key: get-page-context
+      name: Get page context
+      function: resolver
+      actionVerb: GET
+      description: >
+        Returns a page's text content plus the Jira issue keys mentioned in it,
+        so the agent can judge accuracy and draft update suggestions.
+      inputs:
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: "The Confluence page ID (numeric) to read"
+    - key: find-page-owner
+      name: Find page owner
+      function: resolver
+      actionVerb: GET
+      description: >
+        Returns the best owner candidate for a page: last modifier, version
+        count, and recent contributors.
+      inputs:
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: "The Confluence page ID (numeric)"
+    - key: create-freshness-task
+      name: Create freshness task
+      function: resolver
+      actionVerb: CREATE
+      description: >
+        Creates a Jira issue asking the page owner to review and refresh a stale
+        Confluence page.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: "The Jira project key for the task, e.g. SUPPORT"
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: "The Confluence page ID the task is about"
+        pageTitle:
+          title: Page title
+          type: string
+          required: false
+          description: "Page title, used in the issue summary"
+        assigneeAccountId:
+          title: Assignee account ID
+          type: string
+          required: false
+          description: "Atlassian account ID of the page owner, if known"
+  function:
+    # One resolver serves all actions (rovo:agent + rovo:mcp share it).
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: agent-prompt
+    path: prompts
+app:
+  id: ari:cloud:ecosystem::app/580e41a6-b547-4941-b5a4-81682128f654
+  runtime:
+    name: nodejs24.x
+  rovo:
+    tag: freshpg
+    description: Find stale Confluence pages, check if they are still true, assign fixes.
+    keywords:
+      - confluence-freshness
+      - stale-pages
+permissions:
+  scopes:
+    - read:confluence-content.all
+    - read:confluence-space.summary
+    - search:confluence
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+
+# TODO (stretch, Teamwork Graph bonus): add a `get-teamwork-context` GET action
+# that queries the Teamwork Graph API for people working on issues linked to a
+# page. Copy the exact scopes from the official Teamwork Graph tutorial before
+# adding it — do not guess scope names. Reference:
+# https://dev.to/mihai_leanzero/atlassian-teamwork-graph-api-forge-rovo-agent-3mcc
